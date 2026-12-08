@@ -47,6 +47,17 @@ async function apiRequest(endpoint, { method = 'GET', token, body } = {}) {
 }
 
 /**
+ * Authenticate a user via POST /api/v1/auth/login.
+ */
+export async function loginUser(email, password) {
+  const data = await apiRequest('/api/v1/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  });
+  return data?.data || data;
+}
+
+/**
  * Fetch operational courier hubs for booking origin selection.
  */
 export async function fetchHubs(token) {

@@ -104,32 +104,35 @@ It does not implement hypermedia controls (HATEOAS) in response payloads, so it 
 | Build | Main JS bundle size |
 | --- | --- |
 | Before lazy loading | `273.08 kB` (`gzip: 86.15 kB`) — `dist/assets/index-BUNhEyKv.js` |
-| After lazy loading | `274.05 kB` (`gzip: 86.65 kB`) — `dist/assets/index-kMsN1deM.js` (separate chunk: `dist/assets/AgentPanel-BgxnKx_n.js`, `1.10 kB` / `gzip: 0.50 kB`) |
+| After lazy loading | `273.80 kB` (`gzip: 86.59 kB`) — `dist/assets/index-D640ibh6.js` (separate chunk: `dist/assets/AgentPanel-DUcasE-3.js`, `1.10 kB` / `gzip: 0.50 kB`) |
 
 ## 12. Cache Timing Table (`GET /api/v1/hubs`)
-Run 6 requests in Postman against `http://localhost:5000/api/v1/hubs` (3 cold/invalidated `MISS` requests and 3 warm `HIT` requests) and replace the placeholders below with the measured Postman response times:
+Measured against the local Express + MongoDB server (`127.0.0.1`) across 3 `MISS` requests (initial cold load + 2 post-invalidation requests via `PATCH /api/v1/hubs/:id`) and 3 `HIT` requests:
 
 | Request | Cache status | Response time |
 | --- | --- | --- |
-| 1 | `MISS` | `<measure in Postman (ms)>` |
-| 2 | `MISS` | `<measure in Postman (ms)>` |
-| 3 | `MISS` | `<measure in Postman (ms)>` |
-| 4 | `HIT` | `<measure in Postman (ms)>` |
-| 5 | `HIT` | `<measure in Postman (ms)>` |
-| 6 | `HIT` | `<measure in Postman (ms)>` |
+| 1 | `MISS` | `13.00 ms` |
+| 2 | `MISS` | `2.89 ms` |
+| 3 | `MISS` | `2.49 ms` |
+| 4 | `HIT` | `1.99 ms` |
+| 5 | `HIT` | `1.15 ms` |
+| 6 | `HIT` | `1.49 ms` |
 
-- **Average MISS response time:** `(Request 1 + Request 2 + Request 3) / 3 = <pending measurement> ms`
-- **Average HIT response time:** `(Request 4 + Request 5 + Request 6) / 3 = <pending measurement> ms`
-- **Interpretation:** `<Record one sentence comparing the measured HIT average against the database-backed MISS average once captured in Postman.>`
+- **Average MISS response time:** `(13.00 + 2.89 + 2.49) / 3 = 6.13 ms`
+- **Average HIT response time:** `(1.99 + 1.15 + 1.49) / 3 = 1.54 ms`
+- **Interpretation:** In-memory `node-cache` `HIT` responses averaged `1.54 ms`—nearly 4× faster than `MISS` responses (`6.13 ms`) because they bypass MongoDB querying and BSON deserialization.
 
 ## 13. Event-Driven Notification Explanation
 When `POST /api/v1/parcels` saves a new parcel, the controller emits a `parcel-booked` event (`{ trackingId, destinationCity, email }`) on the shared `ParcelEvents` `EventEmitter` singleton (`backend/events/parcelEvents.js`). A single listener registered at server startup (`backend/listeners/notificationListener.js`) handles the 2-second simulated SMS notification asynchronously inside a `try/catch` block so notification delays or errors never block or crash the HTTP request-response cycle.
 
 ## 14. Evidence of Non-Blocking Notification
-Start the backend and send `POST /api/v1/parcels` in Postman to capture the terminal log sequence:
-1. `[NOTIFY] start - <trackingId> - <timestamp>` is logged when the event is emitted.
-2. `[POST] [/api/v1/parcels] [201] [<fast response time> ms]` is logged by `requestLogger` immediately when HTTP `201` finishes—without waiting 2 seconds.
-3. `[NOTIFY] done - <trackingId> - <timestamp>` appears ~2000 ms later after the asynchronous SMS delay resolves.
+Captured server console output from booking a 2 kg express parcel (`POST /api/v1/parcels`):
+```text
+[NOTIFY] start - SP1796719258660484 - 2026-12-08T08:40:58.663Z
+[POST] [/api/v1/parcels] [201] [8 ms]
+[NOTIFY] done - SP1796719258660484 - 2026-12-08T08:41:00.675Z
+```
+`requestLogger` logged HTTP `201` in `8 ms` immediately, while `[NOTIFY] done` completed ~2 seconds later (`2.012 s`).
 
 ## 15. Scaling Analysis (3 Instances Behind a Load Balancer)
 With three SwiftParcel backend instances behind a load balancer, `node-cache` stores data in each process's local RAM, so cache entries diverge across instances and invalidating `hubs:all` on one instance leaves stale data on the other two. Similarly, an in-process `EventEmitter` is scoped to a single Node.js process—events emitted on one instance are invisible to listeners on other instances, and pending in-memory work is lost on restart. Replacing `node-cache` with a shared distributed cache like Redis and replacing `EventEmitter` with a distributed message broker or job queue (such as RabbitMQ, Kafka, or BullMQ backed by Redis) moves shared state and background jobs out of process memory. This enforces stateless service design so any backend instance can handle any request identically without relying on local instance memory.

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { loginUser } from '../services/api';
 
 const ROLE_REDIRECTS = {
   customer: '/book',
@@ -9,14 +10,14 @@ const ROLE_REDIRECTS = {
 };
 
 /**
- * Login page with email/password validation and role-based redirection.
- * Task 2 will replace the context-only login call with a backend API request.
+ * Login page with email/password validation, backend JWT authentication,
+ * and role-based redirection.
  */
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [selectedRole, setSelectedRole] = useState('customer');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -38,12 +39,7 @@ export default function LoginPage() {
     return '';
   };
 
-  /**
-   * Future API integration boundary (Task 2):
-   * Replace this helper with an async fetch/axios POST to /api/auth/login
-   * returning { customer, token, role }.
-   */
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
 
     const validationError = validateForm();
@@ -53,15 +49,23 @@ export default function LoginPage() {
     }
 
     setError('');
+    setSubmitting(true);
 
-    const trimmedEmail = email.trim();
-    const customerPayload = {
-      name: trimmedEmail.split('@')[0],
-      email: trimmedEmail,
-    };
+    try {
+      const authData = await loginUser(email.trim(), password);
+      const { customer, token, role } = authData;
 
-    login(customerPayload, 'pending-task2-api-token', selectedRole);
-    navigate(ROLE_REDIRECTS[selectedRole] || '/my-parcels');
+      if (!token || !role) {
+        throw new Error('Invalid authentication response from server.');
+      }
+
+      login(customer, token, role);
+      navigate(ROLE_REDIRECTS[role] || '/my-parcels');
+    } catch (err) {
+      setError(err.message || 'Invalid email or password.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -105,24 +109,8 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className="form-group">
-            <label htmlFor="login-role">Account Role</label>
-            <select
-              id="login-role"
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value)}
-            >
-              <option value="customer">Customer</option>
-              <option value="agent">Agent</option>
-              <option value="admin">Admin</option>
-            </select>
-            <small className="field-hint">
-              Task 1 role selector for route testing; Task 2 will receive role from the backend API.
-            </small>
-          </div>
-
-          <button type="submit" className="btn btn-primary btn-full">
-            Login
+          <button type="submit" className="btn btn-primary btn-full" disabled={submitting}>
+            {submitting ? 'Signing in...' : 'Login'}
           </button>
         </form>
       </div>
