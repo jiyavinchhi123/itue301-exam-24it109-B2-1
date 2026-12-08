@@ -26,3 +26,8 @@ npm run dev
    - Open `http://localhost:5173` and sign in as an `agent` (or visit `/book` / `/my-parcels`).
    - Verify `AgentPanel-*.js` is **not** downloaded on initial load.
    - Navigate to `/agent` and capture the Network tab showing `AgentPanel-*.js` downloading on demand when the route is opened.
+
+## Richardson Maturity Model
+
+This API operates at **Richardson Maturity Model Level 2** because it organizes endpoints around resource-based URIs (`/api/v1/auth`, `/api/v1/hubs`, `/api/v1/parcels`) and uses standard HTTP verbs (`GET`, `POST`, `PATCH`) with semantic status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`).
+It does not implement hypermedia controls (HATEOAS) in response payloads, so it does not claim Level 3.
