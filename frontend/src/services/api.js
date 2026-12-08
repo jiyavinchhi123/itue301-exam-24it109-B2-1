@@ -47,6 +47,17 @@ async function apiRequest(endpoint, { method = 'GET', token, body } = {}) {
 }
 
 /**
+ * Register a new customer via POST /api/v1/auth/register.
+ */
+export async function registerUser({ name, email, password, phone }) {
+  const data = await apiRequest('/api/v1/auth/register', {
+    method: 'POST',
+    body: { name, email, password, phone },
+  });
+  return data?.data || data;
+}
+
+/**
  * Authenticate a user via POST /api/v1/auth/login.
  */
 export async function loginUser(email, password) {
