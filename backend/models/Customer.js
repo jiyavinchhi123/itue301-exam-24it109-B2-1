@@ -21,7 +21,6 @@ const customerSchema = new mongoose.Schema(
     },
     phone: {
       type: String,
-      required: [true, 'Phone number is required'],
       trim: true,
     },
     role: {
@@ -30,7 +29,10 @@ const customerSchema = new mongoose.Schema(
       default: 'customer',
     },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    collection: 'customers',
+  }
 );
 
 module.exports = mongoose.model('Customer', customerSchema);

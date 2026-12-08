@@ -1,15 +1,10 @@
+const mongoose = require('mongoose');
 const Hub = require('../models/Hub');
 const Parcel = require('../models/Parcel');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
-const ALLOWED_STATUSES = [
-  'booked',
-  'in-transit',
-  'out-for-delivery',
-  'delivered',
-  'cancelled',
-];
+const FLOW = ['booked', 'in-transit', 'out-for-delivery', 'delivered'];
 
 function calculateCharge(weightKg, serviceType) {
   const baseCharge = 50 + 20 * weightKg;
@@ -18,37 +13,38 @@ function calculateCharge(weightKg, serviceType) {
 }
 
 function generateTrackingId() {
-  const timestampPart = Date.now().toString().slice(-6);
-  const randomPart = Math.floor(1000 + Math.random() * 9000);
-  return `SP-${timestampPart}-${randomPart}`;
+  const timestamp = Date.now();
+  const randomDigits = Math.floor(100 + Math.random() * 900);
+  return `SP${timestamp}${randomDigits}`;
 }
 
 /**
  * POST /api/v1/parcels
- * Customer-only endpoint to book a parcel with server-calculated charge.
+ * Customer-only endpoint to book a parcel with hub validation and server-calculated charge.
  */
 const createParcel = asyncHandler(async (req, res) => {
   const { originHubId, destinationCity, weightKg, serviceType } = req.body;
 
-  if (!originHubId) {
-    throw new AppError('originHubId is required.', 400);
+  if (!originHubId || !mongoose.Types.ObjectId.isValid(originHubId)) {
+    throw new AppError('A valid originHubId is required.', 400);
   }
 
   const originHub = await Hub.findById(originHubId);
-  if (!originHub || !originHub.isOperational) {
-    throw new AppError('Selected origin hub is not available.', 404);
+  if (!originHub || originHub.isOperational !== true) {
+    throw new AppError('Selected origin hub does not exist or is not operational.', 400);
   }
 
   const numericWeight = Number(weightKg);
-  const charge = calculateCharge(numericWeight, serviceType);
+  const resolvedServiceType = serviceType || 'standard';
+  const charge = calculateCharge(numericWeight, resolvedServiceType);
 
   const parcel = await Parcel.create({
     trackingId: generateTrackingId(),
-    customer: req.user.id,
-    originHub: originHub._id,
+    customerId: req.user.id,
+    originHubId: originHub._id,
     destinationCity: destinationCity.trim(),
     weightKg: numericWeight,
-    serviceType,
+    serviceType: resolvedServiceType,
     status: 'booked',
     charge,
   });
@@ -62,10 +58,13 @@ const createParcel = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/v1/parcels/my
- * Customer-only endpoint returning parcels belonging to req.user.id.
+ * Customer-only endpoint returning parcels belonging strictly to req.user.id,
+ * sorted newest first with populated originHubId (name, city).
  */
 const getMyParcels = asyncHandler(async (req, res) => {
-  const parcels = await Parcel.find({ customer: req.user.id }).sort({ createdAt: -1 });
+  const parcels = await Parcel.find({ customerId: req.user.id })
+    .sort({ createdAt: -1 })
+    .populate('originHubId', 'name city');
 
   return res.status(200).json({
     success: true,
@@ -84,7 +83,7 @@ const cancelParcel = asyncHandler(async (req, res) => {
     throw new AppError('Parcel not found.', 404);
   }
 
-  if (parcel.customer.toString() !== req.user.id) {
+  if (parcel.customerId.toString() !== req.user.id) {
     throw new AppError('You are not authorized to cancel this parcel.', 403);
   }
 
@@ -104,27 +103,33 @@ const cancelParcel = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /api/v1/parcels/:id/status
- * Agent-only endpoint to update a parcel's delivery status.
+ * Agent-only endpoint enforcing strict sequential progression:
+ * booked -> in-transit -> out-for-delivery -> delivered.
  */
 const updateParcelStatus = asyncHandler(async (req, res) => {
   const { status } = req.body;
 
-  if (!ALLOWED_STATUSES.includes(status)) {
+  const parcel = await Parcel.findById(req.params.id);
+  if (!parcel) {
+    throw new AppError('Parcel not found.', 404);
+  }
+
+  if (parcel.status === 'cancelled') {
+    throw new AppError('Cancelled parcels cannot progress to another status.', 400);
+  }
+
+  const currentIndex = FLOW.indexOf(parcel.status);
+  const newIndex = FLOW.indexOf(status);
+
+  if (newIndex === -1 || newIndex !== currentIndex + 1) {
     throw new AppError(
-      `Invalid status. Allowed values: ${ALLOWED_STATUSES.join(', ')}.`,
+      `Invalid status transition from "${parcel.status}" to "${status}".`,
       400
     );
   }
 
-  const parcel = await Parcel.findByIdAndUpdate(
-    req.params.id,
-    { status },
-    { new: true, runValidators: true }
-  );
-
-  if (!parcel) {
-    throw new AppError('Parcel not found.', 404);
-  }
+  parcel.status = status;
+  await parcel.save();
 
   return res.status(200).json({
     success: true,
